@@ -1,0 +1,46 @@
+name: keepalive
+
+on:
+  schedule:
+    - cron: '23 14 1,15 * *'
+  workflow_dispatch:
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+
+    steps:
+      - name: 确保标签存在
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create keepalive --color cccccc --description "自动保活" --repo "$REPO" 2>/dev/null || true
+
+      - name: 复用同一个保活 Issue（仅更新正文）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          TITLE="[keepalive] 自动保活（请勿手动关闭）"
+          BODY=$'这是一个用于防止 Actions 被自动暂停的保活 Issue，由工作流自动更新，请勿手动关闭。\n\n最近一次保活：'"${DATE}"
+          EXISTING=$(gh issue list --repo "$REPO" --label keepalive --state all --limit 1 --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING" ]; then
+            URL=$(gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY" --label keepalive) || { echo "创建失败"; exit 1; }
+            echo "已新建保活 issue：$URL"
+          else
+            gh issue edit "$EXISTING" --repo "$REPO" --body "$BODY" || { echo "更新失败"; exit 1; }
+            STATE=$(gh issue view "$EXISTING" --repo "$REPO" --json state --jq '.state')
+            if [ "$STATE" != "OPEN" ]; then
+              gh issue reopen "$EXISTING" --repo "$REPO" || true
+            fi
+            echo "已更新保活 issue #$EXISTING"
+          fi
